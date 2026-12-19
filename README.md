@@ -1,58 +1,196 @@
-[//]: # (Image References)
+# Multi-Agent RL Research: Tennis Baseline + Modern Cooperative MARL
 
-[image1]: https://user-images.githubusercontent.com/10624937/42135623-e770e354-7d12-11e8-998d-29fc74429ca2.gif "Trained Agent"
-[image2]: https://user-images.githubusercontent.com/10624937/42135622-e55fb586-7d12-11e8-8a54-3c31da15a90a.gif "Soccer"
+A private research repository built on top of a preserved **Tennis MADDPG
+baseline**, extended with clean from-scratch implementations of modern
+multi-agent reinforcement learning algorithms, self-contained testbeds, unit
+tests, reproducible training scripts and a research survey.
 
+## Repository layout
 
-# Multi-Agent Reinforcement Learning: Collaboration and Competition (Tennis Baseline)
+```text
+.
+├── Tennis.ipynb                 # preserved Tennis collaboration/competition baseline
+├── checkpoint_*_agent_*.pth     # preserved baseline checkpoints
+├── Report.html, result.png      # preserved baseline report and training curve
+├── file_path.png                # preserved baseline screenshot
+├── marl/                        # from-scratch PyTorch algorithms
+│   ├── maddpg.py                # corrected CTDE MADDPG
+│   ├── matd3.py                 # MATD3 (twin critics, delay, target smoothing)
+│   ├── mappo.py                 # MAPPO / IPPO (GAE, clipping, centralised critic)
+│   ├── happo.py                 # HAPPO sequential per-agent updates
+│   ├── qmix.py                  # QMIX with monotonic mixing network
+│   ├── buffers.py               # joint replay, rollout/GAE, discrete replay
+│   ├── networks.py, noise.py, utils.py
+├── envs/                        # pure-NumPy testbeds + optional Unity adapter
+│   ├── mpe.py                   # SimpleSpreadEnv (3 agents, continuous)
+│   ├── grid.py                  # CooperativeGridEnv (discrete)
+│   └── tennis_unity.py          # optional adapter for the Unity Tennis binary
+├── scripts/
+│   ├── train_continuous.py      # train MADDPG/MATD3/MAPPO/IPPO/HAPPO
+│   ├── train_qmix.py            # train QMIX on CooperativeGridEnv
+│   └── run_benchmarks.py        # multi-seed benchmark + plots
+├── tests/                       # unittest suite (no pytest required)
+├── benchmarks/                  # committed benchmark results and plots
+├── RESEARCH.md                  # baseline audit, design notes and 2022–2026 survey
+├── requirements.txt
+└── runs/                        # local scratch outputs (git-ignored)
+```
 
-> Preserved baseline: original `Tennis.ipynb` MADDPG notebook, saved checkpoints, report, and result plots from the Tennis collaboration/competition project.
+## Preserved Tennis baseline
 
-For this project, we will work with the [Tennis](https://github.com/Unity-Technologies/ml-agents/blob/master/docs/Learning-Environment-Examples.md#tennis) environment.
+`Tennis.ipynb`, its checkpoints, `Report.html`, `result.png` and
+`file_path.png` are kept intact as the historical baseline. The saved report
+records the environment being solved in **503 episodes** with a 100-episode
+average score of **0.50** (per-episode score = maximum summed reward over the
+two agents) using the original DDPG-style implementation.
 
-![Trained Agent][image1]
+A code audit (details in [`RESEARCH.md`](RESEARCH.md)) found that the baseline
+is not a true CTDE MADDPG: critics only see local state/action pairs, replay
+entries are per-agent transitions rather than joint transitions, each agent
+samples its own batch, and the "OU" noise uses uniform `random.random()`
+samples instead of zero-mean Gaussian noise. The new `marl/` package fixes
+these issues and provides a common interface for comparison.
 
-In this environment, two agents control rackets to bounce a ball over a net. If an agent hits the ball over the net, it receives a reward of +0.1. If an agent lets a ball hit the ground or hits the ball out of bounds, it receives a reward of -0.01. Thus, the goal of each agent is to keep the ball in play.
+The Unity Tennis binary and `unityagents` package are not bundled. Users who
+have them can use `envs.tennis_unity.TennisUnityEnv` (set `TENNIS_ENV_PATH`).
+The new algorithms are trained and tested on the built-in NumPy testbeds, so
+no Unity installation is required.
 
-The observation space consists of 8 variables corresponding to the position and velocity of the ball and racket. Each agent receives its own, local observation. Two continuous actions are available, corresponding to movement toward (or away from) the net, and jumping.
+## Implemented algorithms
 
-The task is episodic, and in order to solve the environment, your agents must get an average score of +0.5 (over 100 consecutive episodes, after taking the maximum over both agents).
+| Algorithm | Type | Highlights |
+|---|---|---|
+| **MADDPG** | off-policy, continuous | Centralised critics over global state + joint actions, joint replay buffer, target networks, Gaussian OU/Gaussian exploration noise |
+| **MATD3** | off-policy, continuous | Twin centralised critics, clipped double-Q targets, delayed actor/target updates, target policy smoothing |
+| **MAPPO** | on-policy, continuous | GAE, PPO clipping, advantage normalisation, centralised value function with optional agent IDs, shared or per-agent actors |
+| **IPPO** | on-policy, continuous | Independent PPO with local observations, local critics and per-agent actors |
+| **HAPPO** | on-policy, continuous | Sequential random-order per-agent updates with preceding-agent likelihood-ratio products |
+| **QMIX** | off-policy, discrete | Per-agent Q-networks and monotonic mixing network with non-negative hypernetwork weights |
 
-Specifically,
+### Built-in testbeds
 
-. After each episode, we add up the rewards that each agent received (without discounting), to get a score for each agent. This yields 2 (potentially different) scores. We then take the maximum of these 2 scores.
-. This yields a single score for each episode.
+* **`SimpleSpreadEnv`** (`envs/mpe.py`): 3 agents, 18-D local observations,
+  2-D continuous actions in `[-1, 1]`, 54-D global state, 25-step episodes,
+  shared cooperative reward (landmark coverage + collision penalty).
+* **`CooperativeGridEnv`** (`envs/grid.py`): discrete cooperative grid-world
+  where 2 agents must jointly cover all target cells; shared reward with
+  target coverage and optional dense distance shaping. The QMIX training script
+  defaults to a 4×4 grid with 25-step episodes and `gamma=0.8`.
 
-The environment is considered solved, when the average (over 100 episodes) of those scores is at least +0.5.
+## Setup
 
+Tested with Python 3.12 and PyTorch 2.x (CPU is sufficient; MPS/CUDA are
+supported when available).
 
-### Getting Started
+```bash
+python3 -m pip install -r requirements.txt
+```
 
-1. Download the environment from one of the links below.  You need only select the environment that matches your operating system:
-    - Linux: [click here](https://s3-us-west-1.amazonaws.com/udacity-drlnd/P3/Tennis/Tennis_Linux.zip)
-    - Mac OSX: [click here](https://s3-us-west-1.amazonaws.com/udacity-drlnd/P3/Tennis/Tennis.app.zip)
-    - Windows (32-bit): [click here](https://s3-us-west-1.amazonaws.com/udacity-drlnd/P3/Tennis/Tennis_Windows_x86.zip)
-    - Windows (64-bit): [click here](https://s3-us-west-1.amazonaws.com/udacity-drlnd/P3/Tennis/Tennis_Windows_x86_64.zip)
-    
-    (_For Windows users_) Check out [this link](https://support.microsoft.com/en-us/help/827218/how-to-determine-whether-a-computer-is-running-a-32-bit-version-or-64) if you need help with determining if your computer is running a 32-bit version or 64-bit version of the Windows operating system.
+`requirements.txt` lists `numpy>=1.26`, `torch>=2.2` and `matplotlib>=3.8`.
+`unityagents` is only needed for the optional Unity Tennis adapter.
 
-    (_For AWS_) If you'd like to train the agent on AWS (and have not [enabled a virtual screen](https://github.com/Unity-Technologies/ml-agents/blob/master/docs/Training-on-Amazon-Web-Service.md)), then please use [this link](https://s3-us-west-1.amazonaws.com/udacity-drlnd/P3/Tennis/Tennis_Linux_NoVis.zip) to obtain the "headless" version of the environment.  You will **not** be able to watch the agent without enabling a virtual screen, but you will be able to train the agent.  (_To watch the agent, you should follow the instructions to [enable a virtual screen](https://github.com/Unity-Technologies/ml-agents/blob/master/docs/Training-on-Amazon-Web-Service.md), and then download the environment for the **Linux** operating system above._)
+## Training
 
-2. Place the file in the DRLND GitHub repository, in the `p3_collab-compet/` folder, and unzip (or decompress) the file. 
+Train a continuous-control algorithm on `SimpleSpreadEnv`:
 
-### Required Pythob Packages
+```bash
+python3 scripts/train_continuous.py --algo maddpg --episodes 2000 --seed 0
+python3 scripts/train_continuous.py --algo matd3  --episodes 2000 --seed 0
+python3 scripts/train_continuous.py --algo mappo --no-share-actor --episodes 2000 --seed 0
+python3 scripts/train_continuous.py --algo ippo  --episodes 2000 --seed 0
+python3 scripts/train_continuous.py --algo happo --episodes 2000 --seed 0
+```
 
-The list of the requiredpython packages is provided in the 'requirements.txt' file
+Notes:
 
-### Instructions
+* `--hidden 128 128`, `--device cpu`, etc. are configurable; see `--help`.
+* MAPPO supports shared or per-agent actors (`--share-actor` /
+  `--no-share-actor`), optional actor agent IDs (`--actor-id`), and optional
+  value clipping (`--value-clip`). Per-agent actors performed notably better
+  on `SimpleSpreadEnv`.
+* Off-policy runs support noise annealing (`--noise-anneal-steps`) and
+  `--noise-type {ou,gaussian}`.
+* Outputs (`metrics.json`, `checkpoint.pt`, `learning_curve.png`) go to
+  `runs/<algo>_<env>_seed<seed>/` unless `--save-dir` is given.
 
-Open the `Tennis.ipynb` 
+Train QMIX on the cooperative grid-world:
 
-Make sure your kernel is set to python3.
+```bash
+python3 scripts/train_qmix.py --episodes 800 --seed 0
+```
 
-Run the `Tennis.ipynb` cell by cell
+Optional Unity Tennis run (requires `unityagents` and the Unity binary):
 
-If you want to run the code on your own computer the only part that you to change is the path to the Unity Environment file in the section highlighted below
+```bash
+TENNIS_ENV_PATH=/path/to/Tennis python3 scripts/train_continuous.py \
+  --algo maddpg --env tennis --episodes 1000 --hidden 164 164
+```
 
-![GitHub Logo](/file_path.png)
+## Benchmarks
 
+Run the multi-seed benchmark (results and plots are written to
+`benchmarks/`):
+
+```bash
+python3 scripts/run_benchmarks.py --seeds 0 1 --episodes 2000 --qmix-episodes 800 --eval-episodes 30
+```
+
+### Committed benchmark snapshot
+
+Results below come from `benchmarks/results.json` (also rendered in
+[`benchmarks/RESULTS.md`](benchmarks/RESULTS.md)): 2 seeds (`0, 1`), 2,000
+training episodes per continuous algorithm, and deterministic evaluation over 30
+held-out reset seeds. Values are mean ± std over seeds.
+
+**Simple Spread (3 agents, continuous control, 25-step episodes)**
+
+| Policy | Deterministic eval return |
+|---|---|
+| Nearest-landmark heuristic (reference upper bound, not learned) | -7.42 ± 2.04 |
+| Random policy | -19.18 ± 1.76 |
+| **MADDPG** | **-11.98 ± 0.26** |
+| MATD3 | -15.77 ± 1.16 |
+| MAPPO (per-agent actors) | -14.37 ± 3.57 |
+| IPPO | -18.62 ± 0.49 |
+| HAPPO | -15.27 ± 3.46 |
+
+**Cooperative Grid (QMIX, 2 agents, 4×4 grid, 800 episodes)**
+
+| Policy | Metric |
+|---|---|
+| Random policy | 53.3% success rate |
+| QMIX greedy evaluation | 91.7% ± 1.7% success, return 3.52 ± 0.02 |
+| QMIX final 100 training episodes | 96.5% ± 0.5% success |
+
+![Continuous learning curves](benchmarks/continuous_learning_curves.png)
+
+![QMIX learning curves](benchmarks/qmix_learning_curves.png)
+
+Interpretation: on this small, low-dimensional navigation testbed, corrected
+MADDPG learns the most consistently within 2,000 episodes. HAPPO and MAPPO
+both reach roughly -11 on seed 0 but one of the two seeds fails to converge
+within this budget, so their seed variance is large; a longer budget and more
+seeds are needed before drawing general conclusions. MATD3's stabilisation
+tricks do not pay off on this short-horizon task at this budget, whereas QMIX
+clearly solves the discrete cooperative grid-world. See
+[`RESEARCH.md`](RESEARCH.md) for limitations and the survey.
+
+## Tests
+
+The unit tests use only the standard library `unittest` runner and cover
+environment contracts, noise statistics, replay/rollout buffers and GAE,
+centralised critic dimensions, parameter updates and target sync, save/load
+round-trips, QMIX monotonicity, and end-to-end training smoke tests:
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+## Research survey
+
+[`RESEARCH.md`](RESEARCH.md) contains the baseline audit, implementation
+design notes, limitations and a survey of 2022–2026 MARL research, including
+MAPPO/IPPO, HAPPO/HARL, MATD3, QMIX, scaling and benchmark work (CAMAR, HeMAC),
+recent policy-gradient and exploration methods (ACPO, quality-aware
+exploration), inference-time coordination (ATLAS/COMPASS), and LLM-agent RL
+(MARFT, MAPoRL, MAGRPO).

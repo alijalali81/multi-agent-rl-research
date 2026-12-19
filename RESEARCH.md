@@ -49,6 +49,44 @@ machinery that makes MADDPG work on general cooperative tasks. `marl/maddpg.py`
 implements that machinery properly and serves as the basis for MATD3 and the
 other algorithms.
 
+### 1.1 Local re-run on Unity Tennis
+
+`scripts/tennis_experiment.py` recreates the notebook baseline and compares it
+with the new algorithms on the original Unity `Tennis.app` binary. For the
+recreated baseline, actor and critic state dicts and a synthetic `learn()`
+update were checked to be bit-identical to the notebook classes. Protocol:
+training seeds `0, 1, 2` (environment seed and all RNGs set from the seed; the
+notebook's fixed `random_seed=10` is replaced), 1,000 episodes per algorithm,
+and deterministic evaluation of each final checkpoint over 100 held-out
+episodes with fresh environment seed `1000`. MADDPG and MATD3 use the
+baseline's architecture and optimizer settings (`hidden=164`, `gamma=1`,
+`lr=2e-4`, batch 128, `tau=0.01`, OU sigma 0.1) so the comparison isolates the
+algorithmic changes; the PPO-family methods use the repository defaults.
+
+| Policy | Seeds solved | Episodes to solve | Eval score (mean ± std over seeds) |
+|---|---:|---|---:|
+| Original notebook baseline (re-run) | 0/3 | — | 0.010 ± 0.008 |
+| Corrected MADDPG | 0/3 | — | 0.016 ± 0.022 |
+| MATD3 | 0/3 | — | 0.000 ± 0.000 |
+| MAPPO (per-agent actors) | 0/3 | — | 0.042 ± 0.026 |
+| IPPO | 0/3 | — | 0.029 ± 0.017 |
+| HAPPO | 0/3 | — | 0.023 ± 0.016 |
+| Preserved original published checkpoint | n/a | n/a (historical: 503) | 0.686 ± 1.062 |
+
+No 1,000-episode run under this protocol reached the notebook's solve
+criterion (rolling-100 training score ≥ 0.5). The preserved original
+checkpoints from the submission, evaluated with the identical deterministic
+protocol, achieved 0.686 ± 1.062 (median 0.10, max 2.70, 23% of episodes
+≥ 0.5), confirming that the published policy is far stronger than any local
+1,000-episode re-run. Evaluation sets `train_mode=True` for speed; for the
+preserved checkpoint the first six seed-1000 episodes produced identical
+scores and lengths with `train_mode=True` and `False`. The notebook's reported
+503-episode solve at average score 0.50 remains a preserved historical claim,
+not a locally reproduced training curve. Likely contributors are the modern
+PyTorch/Unity stack, CPU-only training, and the change from a fixed seed-10
+run to seeds 0–2. Results, plots and per-seed details are in
+`benchmarks/tennis_results.md` and `benchmarks/tennis_results.json`.
+
 ---
 
 ## 2. Implemented algorithms and design notes
@@ -97,6 +135,10 @@ Shared components:
   signal. Observation/state dimensions depend on grid size, agent count and
   target count.
 
+* **`TennisUnityEnv`** (`envs/tennis_unity.py`) — optional adapter around the
+  original Unity Tennis binary (`TENNIS_ENV_PATH`), which is used by
+  `scripts/tennis_experiment.py` for the 2-agent tennis comparison above.
+
 These tasks deliberately expose coordination and credit assignment while
 keeping experiments CPU-friendly and deterministic for fixed seeds. They are
 not substitutes for standard benchmarks (SMAC, MPE, Google Research Football,
@@ -105,9 +147,13 @@ unit tests verify every update rule.
 
 ### Known limitations
 
-* The optional `envs/tennis_unity.py` adapter exists for users who have
-  `unityagents` and the Tennis binary (`TENNIS_ENV_PATH`), but the Unity
-  binary and package are not bundled or tested here.
+* The optional `envs/tennis_unity.py` adapter requires `unityagents` and the
+  Unity Tennis binary, neither of which is bundled in the repository or needed
+  for the unit tests. The committed Tennis results were produced locally with
+  `unityagents 0.4.0`, PyTorch CPU, and the original macOS `Tennis.app` binary
+  under Rosetta 2 in a separate environment; modern `torch`/`numpy` versions
+  were used, so they are not a byte-for-byte reproduction of the original
+  notebook environment.
 * QMIX is feed-forward, not the recurrent QMIX / QTRAN / QPLEX family.
 * HAPPO uses a practical PPO-style clipped objective and random update orders;
   it does not implement a trust-region line search (HATRPO).

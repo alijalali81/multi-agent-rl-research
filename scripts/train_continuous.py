@@ -90,7 +90,7 @@ def parse_args(argv=None):
 
 def build_env(args):
     if args.env == "tennis":
-        return make_env("tennis")
+        return make_env("tennis", seed=args.seed)
     return make_env("simple_spread", num_agents=args.num_agents, max_steps=args.max_steps)
 
 

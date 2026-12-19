@@ -28,6 +28,7 @@ tests, reproducible training scripts and a research survey.
 ├── scripts/
 │   ├── train_continuous.py      # train MADDPG/MATD3/MAPPO/IPPO/HAPPO
 │   ├── train_qmix.py            # train QMIX on CooperativeGridEnv
+│   ├── tennis_experiment.py     # original-vs-new Tennis benchmark on Unity
 │   └── run_benchmarks.py        # multi-seed benchmark + plots
 ├── tests/                       # unittest suite (no pytest required)
 ├── benchmarks/                  # committed benchmark results and plots
@@ -122,9 +123,28 @@ python3 scripts/train_qmix.py --episodes 800 --seed 0
 Optional Unity Tennis run (requires `unityagents` and the Unity binary):
 
 ```bash
-TENNIS_ENV_PATH=/path/to/Tennis python3 scripts/train_continuous.py \
+# train one algorithm through the generic trainer
+TENNIS_ENV_PATH=/path/to/Tennis.app python3 scripts/train_continuous.py \
   --algo maddpg --env tennis --episodes 1000 --hidden 164 164
+
+# full original-notebook vs new-algorithms benchmark (seeds 0 1 2, 1000 episodes,
+# 100 deterministic held-out evaluation episodes, eval env seed 1000)
+TENNIS_ENV_PATH=/path/to/Tennis.app python3 scripts/tennis_experiment.py benchmark \
+  --algos original maddpg matd3 mappo ippo happo --seeds 0 1 2 \
+  --episodes 1000 --eval-episodes 100 --eval-seed 1000
 ```
+
+`scripts/tennis_experiment.py` recreates the notebook baseline (local critics,
+per-agent replay buffer, uniform `random.random()` OU noise, BatchNorm,
+`gamma=1`, `lr=2e-4`, `hidden=164`) and runs the new algorithms through
+`scripts/train_continuous.py`. MADDPG/MATD3 use the same architecture and
+optimizer settings as the baseline so the comparison isolates the algorithmic
+changes; the PPO-family methods use the repository defaults (`hidden=128`,
+`gamma=0.99`, `lr_actor=3e-4`, `lr_critic=1e-3`, 512-step rollouts, 4 PPO
+epochs). On Apple Silicon the macOS x86_64 `Tennis.app` runs under Rosetta 2;
+evaluation is run in a fresh process per checkpoint with deterministic actions
+and `train_mode=True` for speed (verified identical to `train_mode=False` on
+the first six seed-1000 episodes of the preserved checkpoint).
 
 ## Benchmarks
 
@@ -174,6 +194,53 @@ seeds are needed before drawing general conclusions. MATD3's stabilisation
 tricks do not pay off on this short-horizon task at this budget, whereas QMIX
 clearly solves the discrete cooperative grid-world. See
 [`RESEARCH.md`](RESEARCH.md) for limitations and the survey.
+
+### Unity Tennis benchmark: original notebook vs new algorithms
+
+Full details are in [`benchmarks/tennis_results.md`](benchmarks/tennis_results.md)
+(raw data in [`benchmarks/tennis_results.json`](benchmarks/tennis_results.json)).
+Protocol: 3 training seeds (`0, 1, 2`), 1,000 episodes per algorithm, and
+deterministic evaluation of each final checkpoint over 100 held-out episodes
+with fresh environment seed `1000`. The training seed controls both the Unity
+environment and all RNGs (the notebook's fixed `random_seed=10` is replaced by
+the run seed). Episode score is the notebook convention,
+`max(sum of agent rewards)`; `episodes_to_solve` is the first episode where
+its 100-episode rolling mean reaches `0.5`.
+
+| Policy | Seeds solved (of 3) | Episodes to solve (seeds 0,1,2) | Deterministic eval score (mean ± std over seeds) |
+|---|---:|---|---:|
+| Original notebook baseline (faithful re-run) | 0/3 | —, —, — | 0.010 ± 0.008 |
+| Corrected MADDPG | 0/3 | —, —, — | 0.016 ± 0.022 |
+| MATD3 | 0/3 | —, —, — | 0.000 ± 0.000 |
+| MAPPO (per-agent actors) | 0/3 | —, —, — | **0.042 ± 0.026** |
+| IPPO | 0/3 | —, —, — | 0.029 ± 0.017 |
+| HAPPO | 0/3 | —, —, — | 0.023 ± 0.016 |
+| Preserved original published checkpoint | n/a | n/a (historical notebook: 503) | **0.686 ± 1.062** |
+
+An em dash (—) means the training rolling-100 score never reached `0.5`
+within the 1,000-episode budget. The last row is not a new training run: it is
+the preserved `checkpoint_actor_agent_*.pth` from the original submission,
+evaluated under the same deterministic protocol (23% of its evaluation
+episodes scored ≥ 0.5; median 0.1; max 2.7).
+
+**Interpretation and caveats.** None of the 1,000-episode fixed-seed runs
+solved Tennis, and all re-runs remain close to the initial policy (per-episode
+training scores almost never exceed 0.1–0.2). Among the re-runs, MAPPO has the
+highest mean evaluation score and corrected MADDPG/MATD3 show large seed
+variance (MATD3 did not learn at all on this budget), so no new algorithm beats
+the original policy in this comparison. The preserved checkpoint from the
+original submission is far stronger than any 1,000-episode re-run, confirming
+that the original notebook did learn a useful Tennis policy at some point. The
+historical claim of solving in 503 episodes was not reproduced by the faithful
+local re-run; likely contributing factors are the modern PyTorch/Unity stack,
+CPU-only training, and replacing the notebook's fixed seed-10 run with seeds
+0–2. Longer training budgets or per-algorithm tuning on Tennis are needed
+before drawing conclusions about the relative merits of the new algorithms on
+this environment.
+
+![Tennis learning curves](benchmarks/tennis_learning_curves.png)
+
+![Tennis evaluation summary](benchmarks/tennis_eval_summary.png)
 
 ## Tests
 

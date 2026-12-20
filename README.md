@@ -1,5 +1,7 @@
 # Multi-Agent RL Research: Tennis Baseline + Modern Cooperative MARL
 
+[![Tests](https://github.com/alijalali81/multi-agent-rl-research/actions/workflows/tests.yml/badge.svg)](https://github.com/alijalali81/multi-agent-rl-research/actions/workflows/tests.yml)
+
 A reproducible research codebase for cooperative multi-agent reinforcement
 learning (MARL), built around a preserved **Unity Tennis** baseline and clean,
 from-scratch PyTorch implementations of **MADDPG**, **MATD3**, **MAPPO**,
